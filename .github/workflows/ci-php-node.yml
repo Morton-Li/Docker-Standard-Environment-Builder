@@ -1,6 +1,7 @@
 name: CI PHP and Node image
 
 on:
+  workflow_dispatch:
   pull_request:
     branches: [develop, main]
   push:
@@ -29,12 +30,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Validate image metadata and version change
+      - name: Validate image metadata and decide whether to publish
         id: image
         env:
           PREVIOUS_REF: ${{ github.event.before }}
         run: |
-          if [ "$GITHUB_REF" = refs/heads/main ]; then
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            python3 scripts/image_metadata.py images/ci/php-node/image.yaml \
+              --force-release --github-output "$GITHUB_OUTPUT"
+          elif [ "$GITHUB_REF" = refs/heads/main ]; then
             python3 scripts/image_metadata.py images/ci/php-node/image.yaml \
               --previous-ref "$PREVIOUS_REF" --github-output "$GITHUB_OUTPUT"
           else
@@ -77,15 +81,14 @@ jobs:
             ci-php-node:check bash /test.sh
 
   publish:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.metadata.outputs.release == 'true'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && needs.metadata.outputs.release == 'true'
     needs: [metadata, test]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Check Docker Hub repository and version tag
+      - name: Check Docker Hub repository
         env:
           REPOSITORY: ${{ needs.metadata.outputs.repository }}
-          VERSION_TAG: ${{ needs.metadata.outputs.tag }}
         run: |
           set -euo pipefail
           url="https://hub.docker.com/v2/repositories/$REPOSITORY"
@@ -94,12 +97,6 @@ jobs:
             echo "Docker Hub repository $REPOSITORY is unavailable (HTTP $repository_status)" >&2
             exit 1
           fi
-          tag_status=$(curl --silent --show-error --location --output /dev/null --write-out '%{http_code}' "$url/tags/$VERSION_TAG/")
-          case "$tag_status" in
-            404) ;;
-            200) echo "Version tag $REPOSITORY:$VERSION_TAG already exists" >&2; exit 1 ;;
-            *) echo "Cannot verify version tag (HTTP $tag_status)" >&2; exit 1 ;;
-          esac
       - name: Define publication tags
         id: tags
         env:
@@ -120,12 +117,26 @@ jobs:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_ACCESS_TOKEN }}
       - name: Publish both platforms in one manifest
+        id: published
         uses: docker/build-push-action@v7
         with:
           context: images/ci/php-node
           platforms: linux/amd64,linux/arm64
+          pull: true
           push: true
           tags: ${{ steps.tags.outputs.tags }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ needs.metadata.outputs.tag }}
           build-args: |
             NODE_BASE_IMAGE=${{ needs.metadata.outputs.base_image }}
             PHP_VERSION=${{ needs.metadata.outputs.php }}
+      - name: Record exact published image
+        env:
+          REPOSITORY: ${{ needs.metadata.outputs.repository }}
+          TAG: ${{ needs.metadata.outputs.tag }}
+          DIGEST: ${{ steps.published.outputs.digest }}
+        run: |
+          printf 'Published `%s:%s`\n\nExact image: `%s@%s`\n' \
+            "$REPOSITORY" "$TAG" "$REPOSITORY" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"

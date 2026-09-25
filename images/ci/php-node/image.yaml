@@ -4,5 +4,4 @@ base_image: node:24-bookworm
 debian: 12
 php: 8.5
 node: 24
-revision: 1
 stable_default: true
