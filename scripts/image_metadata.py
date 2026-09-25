@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate the flat image.yaml format and derive an immutable release tag."""
+"""Validate image.yaml and derive a rolling compatibility tag."""
 
 import argparse
 import json
@@ -8,7 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-FIELDS = {"repository", "base_image", "debian", "php", "node", "revision", "stable_default"}
+FIELDS = {"repository", "base_image", "debian", "php", "node", "stable_default"}
 LINE = re.compile(r"([a-z_]+):[ \t]+([A-Za-z0-9./:_-]+)")
 
 
@@ -40,54 +40,36 @@ def load_manifest(source):
     expected_base = f'node:{values["node"]}-{debian_names[values["debian"]]}'
     if values["base_image"] != expected_base:
         raise ValueError(f"base_image must be {expected_base}")
-    if not re.fullmatch(r"[1-9][0-9]*", values["revision"]):
-        raise ValueError("revision must be a positive integer")
     if values["stable_default"] not in {"true", "false"}:
         raise ValueError("stable_default must be true or false")
 
-    values["tag"] = (
-        f'php{values["php"]}-node{values["node"]}'
-        f'-debian{values["debian"]}-r{values["revision"]}'
-    )
+    values["tag"] = f'php{values["php"]}-node{values["node"]}-{debian_names[values["debian"]]}'
     return values
 
 
-def previous_manifest(ref, path):
+def release_required(ref, path):
     check = subprocess.run(["git", "cat-file", "-e", f"{ref}^{{commit}}"], capture_output=True)
     if check.returncode:
         raise ValueError(f"previous ref is not a local commit: {ref}")
-    result = subprocess.run(["git", "show", f"{ref}:{path}"], capture_output=True, text=True)
-    if result.returncode:
-        return None
-    return load_manifest(result.stdout)
-
-
-def release_required(ref, path, current):
-    previous = previous_manifest(ref, path)
-    if previous is None:
-        return True
-    changed = subprocess.run(
+    result = subprocess.run(
         ["git", "diff", "--quiet", ref, "HEAD", "--", path, str(Path(path).parent / "Dockerfile")]
-    ).returncode
-    if current["tag"] == previous["tag"]:
-        if changed:
-            raise ValueError("image source changed without a new version tag; increase revision")
-        return False
-    if current["repository"] == previous["repository"]:
-        same_components = all(current[key] == previous[key] for key in ("php", "node", "debian"))
-        if same_components and int(current["revision"]) <= int(previous["revision"]):
-            raise ValueError("revision must increase for the same PHP, Node and Debian combination")
-    return True
+    )
+    if result.returncode not in (0, 1):
+        raise ValueError("could not compare image source with the previous commit")
+    return result.returncode == 1
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--previous-ref")
+    parser.add_argument("--force-release", action="store_true")
     parser.add_argument("--github-output", type=Path)
     args = parser.parse_args()
     current = load_manifest(args.manifest.read_text(encoding="utf-8"))
-    release = release_required(args.previous_ref, str(args.manifest), current) if args.previous_ref else False
+    release = args.force_release or (
+        release_required(args.previous_ref, str(args.manifest)) if args.previous_ref else False
+    )
     current["release"] = "true" if release else "false"
     if args.github_output:
         with args.github_output.open("a", encoding="utf-8") as output:
