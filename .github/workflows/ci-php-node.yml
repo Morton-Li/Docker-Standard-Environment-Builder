@@ -1,0 +1,131 @@
+name: CI PHP and Node image
+
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [develop, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-php-node-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  metadata:
+    runs-on: ubuntu-24.04
+    outputs:
+      repository: ${{ steps.image.outputs.repository }}
+      tag: ${{ steps.image.outputs.tag }}
+      base_image: ${{ steps.image.outputs.base_image }}
+      php: ${{ steps.image.outputs.php }}
+      node: ${{ steps.image.outputs.node }}
+      debian: ${{ steps.image.outputs.debian }}
+      stable_default: ${{ steps.image.outputs.stable_default }}
+      release: ${{ steps.image.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Validate image metadata and version change
+        id: image
+        env:
+          PREVIOUS_REF: ${{ github.event.before }}
+        run: |
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            python3 scripts/image_metadata.py images/ci/php-node/image.yaml \
+              --previous-ref "$PREVIOUS_REF" --github-output "$GITHUB_OUTPUT"
+          else
+            python3 scripts/image_metadata.py images/ci/php-node/image.yaml \
+              --github-output "$GITHUB_OUTPUT"
+          fi
+
+  test:
+    needs: metadata
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux/amd64, linux/arm64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - name: Build without publishing
+        uses: docker/build-push-action@v7
+        with:
+          context: images/ci/php-node
+          platforms: ${{ matrix.platform }}
+          load: true
+          push: false
+          tags: ci-php-node:check
+          build-args: |
+            NODE_BASE_IMAGE=${{ needs.metadata.outputs.base_image }}
+            PHP_VERSION=${{ needs.metadata.outputs.php }}
+      - name: Test image
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          EXPECTED_PHP_VERSION: ${{ needs.metadata.outputs.php }}
+          EXPECTED_NODE_MAJOR: ${{ needs.metadata.outputs.node }}
+          EXPECTED_DEBIAN_MAJOR: ${{ needs.metadata.outputs.debian }}
+        run: |
+          docker run --rm --platform "$PLATFORM" \
+            -e EXPECTED_PHP_VERSION -e EXPECTED_NODE_MAJOR -e EXPECTED_DEBIAN_MAJOR \
+            -v "$GITHUB_WORKSPACE/images/ci/php-node/test.sh:/test.sh:ro" \
+            ci-php-node:check bash /test.sh
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.metadata.outputs.release == 'true'
+    needs: [metadata, test]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check Docker Hub repository and version tag
+        env:
+          REPOSITORY: ${{ needs.metadata.outputs.repository }}
+          VERSION_TAG: ${{ needs.metadata.outputs.tag }}
+        run: |
+          set -euo pipefail
+          url="https://hub.docker.com/v2/repositories/$REPOSITORY"
+          repository_status=$(curl --silent --show-error --location --output /dev/null --write-out '%{http_code}' "$url/")
+          if [ "$repository_status" != 200 ]; then
+            echo "Docker Hub repository $REPOSITORY is unavailable (HTTP $repository_status)" >&2
+            exit 1
+          fi
+          tag_status=$(curl --silent --show-error --location --output /dev/null --write-out '%{http_code}' "$url/tags/$VERSION_TAG/")
+          case "$tag_status" in
+            404) ;;
+            200) echo "Version tag $REPOSITORY:$VERSION_TAG already exists" >&2; exit 1 ;;
+            *) echo "Cannot verify version tag (HTTP $tag_status)" >&2; exit 1 ;;
+          esac
+      - name: Define publication tags
+        id: tags
+        env:
+          REPOSITORY: ${{ needs.metadata.outputs.repository }}
+          VERSION_TAG: ${{ needs.metadata.outputs.tag }}
+          STABLE_DEFAULT: ${{ needs.metadata.outputs.stable_default }}
+        run: |
+          tags="$REPOSITORY:$VERSION_TAG"
+          if [ "$STABLE_DEFAULT" = true ]; then
+            tags="$tags,$REPOSITORY:latest"
+          fi
+          echo "tags=$tags" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_ACCESS_TOKEN }}
+      - name: Publish both platforms in one manifest
+        uses: docker/build-push-action@v7
+        with:
+          context: images/ci/php-node
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.tags.outputs.tags }}
+          build-args: |
+            NODE_BASE_IMAGE=${{ needs.metadata.outputs.base_image }}
+            PHP_VERSION=${{ needs.metadata.outputs.php }}
