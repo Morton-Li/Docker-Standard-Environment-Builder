@@ -11,7 +11,7 @@ RUN set -eux; \
       cp /tmp/debian.sources /etc/apt/sources.list.d/debian.sources; \
       apt-get update; \
     fi; \
-    apt-get install -y --no-install-recommends ca-certificates curl git unzip zip; \
+    apt-get install -y --no-install-recommends ca-certificates curl gettext-base git jq rsync unzip zip; \
     sury_mirror=https://mirrors.ustc.edu.cn/sury; \
     if ! curl --fail --silent --show-error --location --retry 3 --output /tmp/debsuryorg-archive-keyring.deb "$sury_mirror/debsuryorg-archive-keyring.deb"; then \
       sury_mirror=https://mirror.nju.edu.cn/sury; \
@@ -27,9 +27,14 @@ RUN set -eux; \
       "php${PHP_VERSION}-cli" \
       "php${PHP_VERSION}-bcmath" \
       "php${PHP_VERSION}-curl" \
+      "php${PHP_VERSION}-gd" \
+      "php${PHP_VERSION}-gmp" \
       "php${PHP_VERSION}-intl" \
       "php${PHP_VERSION}-mbstring" \
       "php${PHP_VERSION}-mysql" \
+      "php${PHP_VERSION}-pgsql" \
+      "php${PHP_VERSION}-redis" \
+      "php${PHP_VERSION}-soap" \
       "php${PHP_VERSION}-sqlite3" \
       "php${PHP_VERSION}-xml" \
       "php${PHP_VERSION}-zip"; \

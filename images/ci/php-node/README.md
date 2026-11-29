@@ -1,8 +1,12 @@
 # CI PHP + Node.js
 
-供 Laravel/Vite 项目打包、静态检查和测试使用的 Debian 镜像。配置见 [`image.yaml`](image.yaml)：Debian 12 Bookworm、PHP 8.5 CLI、Node.js 24。
+供 PHP/Node.js 项目构建、打包、静态检查和测试使用的通用 Debian 镜像，适用于 Laravel/Vite 等项目。配置见 [`image.yaml`](image.yaml)：Debian 12 Bookworm、PHP 8.5 CLI、Node.js 24。
 
-镜像预装 npm、Composer、`git`、`unzip`、`zip`、`curl` 和 CA 证书。PHP 扩展包括 `bcmath`、`curl`、`intl`、`mbstring`、MySQL/PDO MySQL、SQLite/PDO SQLite、XML/DOM/XMLWriter 和 `zip`；`pcntl` 等随 PHP CLI 包提供。镜像不包含项目自己的 Composer/npm 依赖，也不运行 MySQL 服务。
+镜像预装 npm、Composer、`git`、`unzip`、`zip`、`curl`、`jq`、`envsubst`（由 `gettext-base` 提供）、`rsync` 和 CA 证书。
+
+PHP 扩展包括 `bcmath`、`curl`、`gd`（PNG/JPEG/WebP/FreeType）、`gmp`、`intl`、`mbstring`、MySQL/PDO MySQL、PostgreSQL/PDO PostgreSQL、SQLite/PDO SQLite、`redis`、`soap`、XML/DOM/XMLWriter 和 `zip`。基本测试同时确认 `pcntl`、`posix`、`sockets`、`exif`、`sodium` 及邮箱所需的原生扩展可用。
+
+镜像不包含项目自己的 Composer/npm 依赖。MySQL、PostgreSQL 和 Redis 等服务由具体 CI 作业的 service 容器提供。
 
 ## 使用
 
@@ -30,7 +34,9 @@ docker run --rm --platform linux/arm64 \
   ci-php-node:local bash /test.sh
 ```
 
-在 x86 主机上可以把两处 `linux/arm64` 改为 `linux/amd64`。GitHub Actions 会分别构建并测试两种平台。
+在 x86 主机上可以把两处 `linux/arm64` 改为 `linux/amd64`。GitHub Actions 会分别构建并测试两种平台。测试涵盖扩展与工具可用性、GD 三种图片格式的实际编解码、FreeType 支持、PDO 驱动、SQLite 读写、GMP 大整数运算和 Sodium Ed25519 签名验证。
+
+项目可以在该镜像内运行 `composer check-platform-reqs --lock`，按自己的锁文件检查生产及开发依赖的平台要求。
 
 ## 标签与精确版本
 
