@@ -8,6 +8,9 @@ set -euo pipefail
 test "$PWD" = /workspace
 test "$CI" = true
 test "$(sed -n 's/^VERSION_ID=//p' /etc/os-release | tr -d '"')" = "$EXPECTED_DEBIAN_MAJOR"
+test "$(sed -n 's/^VERSION_CODENAME=//p' /etc/os-release | tr -d '"')" = trixie
+grep -Eq '^URIs: https?://deb\.debian\.org/debian/?$' /etc/apt/sources.list.d/debian.sources
+test "$(npm config get registry)" = https://registry.npmjs.org/
 node -e 'if (process.versions.node.split(".")[0] !== process.env.EXPECTED_NODE_MAJOR) process.exit(1)'
 for tool in npm npx pnpm git ssh curl wget unzip zip xz jq envsubst rsync gcc g++ make pkg-config; do
     command -v "$tool" >/dev/null || { echo "Missing command: $tool" >&2; exit 1; }

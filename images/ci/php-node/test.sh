@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+grep -Fxq 'URIs: https://packages.sury.org/php/' /etc/apt/sources.list.d/php.sources
+grep -Fxq 'Suites: trixie' /etc/apt/sources.list.d/php.sources
+
 php <<'PHP'
 <?php
 function fail(string $message): never {

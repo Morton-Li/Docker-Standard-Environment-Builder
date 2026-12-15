@@ -4,7 +4,7 @@
 
 | 镜像与用法 | 系统 | Docker Hub 组合标签 |
 | --- | --- | --- |
-| [PHP 8.5 + Node.js 24](images/ci/php-node/README.md) | Debian 12 | `mortonli/ci-php-node:php8.5-node24-bookworm` |
+| [PHP 8.5 + Node.js 24](images/ci/php-node/README.md) | Debian 13 | `mortonli/ci-php-node:php8.5-node24-trixie` |
 | [Python 3.13 + Node.js 24](images/ci/python-node/README.md) | Debian 13 | `mortonli/ci-python-node:python3.13-node24-trixie` |
 
 组合标签在首次发布成功后可用。选定镜像后，将项目目录挂载到 `/workspace` 即可运行构建命令。
@@ -12,8 +12,8 @@
 ## 共用环境
 
 - 默认工作目录为 `/workspace`，默认命令为 `bash`，环境变量 `CI=true`。
-- 两张镜像使用 Node.js 官方 Debian 镜像，提供 npm、npx 和[固定版本的 pnpm](images/ci/common/pnpm-version)。有 `package-lock.json` 时使用 `npm ci`，有 `pnpm-lock.yaml` 时使用 `pnpm install --frozen-lockfile`。
-- [公共安装脚本](images/ci/common/install.sh)提供编译工具、`pkg-config`、Git、SSH 客户端、CA 证书、`curl`、`wget`、`jq`、`envsubst`、`rsync`、`zip`、`unzip` 和 `xz`。构建时 Debian 软件包和 pnpm 优先从镜像源安装，失败后回退到上游。
+- 两张镜像统一使用 Debian 13 Trixie 和官方基础镜像 `node:24-trixie`，提供 npm、npx 和[固定版本的 pnpm](images/ci/common/pnpm-version)。有 `package-lock.json` 时使用 `npm ci`，有 `pnpm-lock.yaml` 时使用 `pnpm install --frozen-lockfile`。
+- [公共安装脚本](images/ci/common/install.sh)提供编译工具、`pkg-config`、Git、SSH 客户端、CA 证书、`curl`、`wget`、`jq`、`envsubst`、`rsync`、`zip`、`unzip` 和 `xz`。测试与发布均使用基础镜像自带的 Debian 官方源和 npm 官方注册表，直接从各工具的上游获取依赖。
 - 项目自行按锁文件安装依赖。数据库和 Redis 等服务由 CI 作业的服务容器提供。
 
 ## 本地构建与验证
@@ -27,7 +27,7 @@ python3 -B scripts/check_image.py python-node linux/arm64
 
 脚本从各自的 `image.yaml` 读取构建参数，以 `images/ci` 为构建上下文。生成的本地标签为 `ci-php-node:check-arm64` 和 `ci-python-node:check-arm64`。可加 `--skip-build` 测试已有的本地镜像。
 
-脚本校验架构、工作目录和默认命令，随后在断网容器中运行[公共测试](images/ci/test.sh)和各镜像的语言测试。公共测试会用 npm 和 pnpm 分别从锁文件安装本地依赖并执行构建。
+脚本校验架构、工作目录和默认命令，随后在断网容器中运行[公共测试](images/ci/test.sh)和各镜像的语言测试。公共测试会检查 Trixie、Debian 软件源和 npm 注册表配置，并用 npm 和 pnpm 分别从锁文件安装本地依赖并执行构建。
 
 ## 配置与发布
 

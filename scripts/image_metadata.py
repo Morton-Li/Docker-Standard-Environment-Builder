@@ -10,6 +10,8 @@ from pathlib import Path
 
 COMMON_FIELDS = {"repository", "base_image", "debian", "node", "stable_default"}
 RUNTIMES = {"php", "python"}
+DEBIAN_MAJOR = "13"
+DEBIAN_CODENAME = "trixie"
 LINE = re.compile(r"([a-z_]+):[ \t]+([A-Za-z0-9./:_-]+)")
 
 
@@ -37,10 +39,9 @@ def load_manifest(source):
         raise ValueError(f"{runtime} must be a major.minor version")
     if not re.fullmatch(r"[0-9]+", values["node"]):
         raise ValueError("node must be a major version")
-    debian_names = {"12": "bookworm", "13": "trixie"}
-    if values["debian"] not in debian_names:
-        raise ValueError("debian must be a supported major version")
-    expected_base = f'node:{values["node"]}-{debian_names[values["debian"]]}'
+    if values["debian"] != DEBIAN_MAJOR:
+        raise ValueError(f"debian must be {DEBIAN_MAJOR} ({DEBIAN_CODENAME})")
+    expected_base = f'node:{values["node"]}-{DEBIAN_CODENAME}'
     if values["base_image"] != expected_base:
         raise ValueError(f"base_image must be {expected_base}")
     if values["stable_default"] not in {"true", "false"}:
@@ -48,7 +49,7 @@ def load_manifest(source):
 
     values["runtime"] = runtime
     values["version_arg"] = f"{runtime.upper()}_VERSION={values[runtime]}"
-    values["tag"] = f'{runtime}{values[runtime]}-node{values["node"]}-{debian_names[values["debian"]]}'
+    values["tag"] = f'{runtime}{values[runtime]}-node{values["node"]}-{DEBIAN_CODENAME}'
     return values
 
 
