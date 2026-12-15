@@ -1,28 +1,46 @@
 # Docker Standard Environment Builder
 
-构建、测试并发布按用途分类的标准环境镜像。当前首张镜像是 [`images/ci/php-node/`](images/ci/php-node/README.md)，用于 PHP + Node.js 项目的打包和测试。`images/production/` 将在有具体运行需求时再创建。
+为前后端项目提供可直接用于构建、打包和测试的 CI 镜像。后端语言不同的项目可以共用 Node.js 工具、工作目录和 CI 脚本。两张镜像均面向 `linux/amd64` 和 `linux/arm64`。
 
-## 镜像目录
-
-| 用途 | 镜像 | Docker Hub 仓库 |
+| 镜像与用法 | 系统 | Docker Hub 组合标签 |
 | --- | --- | --- |
-| CI 打包与测试 | PHP 8.5 + Node.js 24 + Debian 12 | `mortonli/ci-php-node` |
+| [PHP 8.5 + Node.js 24](images/ci/php-node/README.md) | Debian 12 | `mortonli/ci-php-node:php8.5-node24-bookworm` |
+| [Python 3.13 + Node.js 24](images/ci/python-node/README.md) | Debian 13 | `mortonli/ci-python-node:python3.13-node24-trixie` |
 
-每张镜像的 `image.yaml` 集中记录目标仓库、组件版本、基础镜像和是否作为稳定默认组合。首张镜像使用随构建更新的组合标签 `php8.5-node24-bookworm`；需要固定确切内容时，使用发布作业记录的多平台 digest。
+组合标签在首次发布成功后可用。选定镜像后，将项目目录挂载到 `/workspace` 即可运行构建命令。
 
-## 自动化流程
+## 共用环境
 
-- 功能分支向 `develop` 或 `main` 提交 Pull Request，以及 `develop` 分支收到提交时，GitHub Actions 对 `linux/amd64` 与 `linux/arm64` 分别构建并运行基本测试，不推送镜像。
-- `main` 收到镜像配置或 Dockerfile 变更时也先执行相同测试；两个平台通过后，共同发布多平台镜像并更新组合标签。
-- 可在 `main` 上手动运行工作流，以相同配置获取新的基础镜像或软件包补丁。手动重建同样先经过双平台测试。
-- `stable_default: true` 时同时更新 `latest`。组合标签和 `latest` 是可移动的使用入口；发布作业在运行摘要中记录不可变的多平台 digest，供需要精确固定镜像的用户使用。单纯修改文档或工作流不会在 `main` 自动重复发布。
+- 默认工作目录为 `/workspace`，默认命令为 `bash`，环境变量 `CI=true`。
+- 两张镜像使用 Node.js 官方 Debian 镜像，提供 npm、npx 和[固定版本的 pnpm](images/ci/common/pnpm-version)。有 `package-lock.json` 时使用 `npm ci`，有 `pnpm-lock.yaml` 时使用 `pnpm install --frozen-lockfile`。
+- [公共安装脚本](images/ci/common/install.sh)提供编译工具、`pkg-config`、Git、SSH 客户端、CA 证书、`curl`、`wget`、`jq`、`envsubst`、`rsync`、`zip`、`unzip` 和 `xz`。构建时 Debian 软件包和 pnpm 优先从镜像源安装，失败后回退到上游。
+- 项目自行按锁文件安装依赖。数据库和 Redis 等服务由 CI 作业的服务容器提供。
 
-Docker Hub 仓库 `mortonli/ci-php-node` 的发布凭证通过 GitHub Actions Secrets `DOCKER_USERNAME` 和 `DOCKER_ACCESS_TOKEN` 提供。发布权限仅由 `main` 分支的工作流使用；建议为 `main` 设置分支保护，要求双平台测试通过后才能合并。旧的 `php8.5-node24-debian12-r1` 标签保持可用，新的标签方案不会删除它。
+## 本地构建与验证
 
-本地可以运行以下只读元数据检查：
+在仓库根目录使用 Python 3 和 Docker Buildx 运行以下命令。按需选择镜像，把平台改为 `linux/amd64` 即可验证另一架构。跨架构运行需要 Docker 已支持目标平台。
 
 ```sh
-python3 scripts/image_metadata.py images/ci/php-node/image.yaml
+python3 -B scripts/check_image.py php-node linux/arm64
+python3 -B scripts/check_image.py python-node linux/arm64
 ```
 
-镜像的构建和烟雾测试命令见[镜像说明](images/ci/php-node/README.md)。
+脚本从各自的 `image.yaml` 读取构建参数，以 `images/ci` 为构建上下文。生成的本地标签为 `ci-php-node:check-arm64` 和 `ci-python-node:check-arm64`。可加 `--skip-build` 测试已有的本地镜像。
+
+脚本校验架构、工作目录和默认命令，随后在断网容器中运行[公共测试](images/ci/test.sh)和各镜像的语言测试。公共测试会用 npm 和 pnpm 分别从锁文件安装本地依赖并执行构建。
+
+## 配置与发布
+
+每张镜像的 `image.yaml` 使用相同的扁平字段，声明 Docker Hub 仓库、基础镜像、Debian 版本、Node.js 主版本、语言版本和 `stable_default`。语言字段使用 `php` 或 `python`。可独立查看标签或检查发布规则。
+
+```sh
+python3 -B scripts/image_metadata.py images/ci/python-node/image.yaml
+python3 -B -m unittest discover -s scripts
+```
+
+两个镜像的 GitHub Actions 入口共用[构建与发布工作流](.github/workflows/ci-image.yml)。
+
+- 面向 `develop` 或 `main` 的 PR，以及向这两个分支推送的提交，均执行双架构测试。
+- 只有 `main` 可以发布。修改单个镜像的 Dockerfile 或 `image.yaml` 时，仅发布该镜像。修改 `images/ci/common/` 下的共用构建文件时，两张镜像分别通过测试后各自发布。只改文档、测试或工作流不会自动发布。
+- 可在 `main` 手动运行某个镜像的工作流，获取上游补丁。发布前需准备对应的 Docker Hub 仓库，并在 GitHub Actions 中配置 `DOCKER_USERNAME` 和 `DOCKER_ACCESS_TOKEN`。建议为 `main` 启用分支保护，要求双架构测试通过。
+- 组合标签随补丁更新。`stable_default: true` 时还会更新该镜像的 `latest`。需要精确复现时，使用发布摘要中的多平台 `仓库名@sha256:…` 引用。

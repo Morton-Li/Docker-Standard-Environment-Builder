@@ -8,7 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-FIELDS = {"repository", "base_image", "debian", "php", "node", "stable_default"}
+COMMON_FIELDS = {"repository", "base_image", "debian", "node", "stable_default"}
+RUNTIMES = {"php", "python"}
 LINE = re.compile(r"([a-z_]+):[ \t]+([A-Za-z0-9./:_-]+)")
 
 
@@ -26,12 +27,14 @@ def load_manifest(source):
             raise ValueError(f"image.yaml:{number}: duplicate field {key}")
         values[key] = value
 
-    if set(values) != FIELDS:
-        raise ValueError(f"image.yaml fields must be exactly: {', '.join(sorted(FIELDS))}")
+    runtimes = RUNTIMES.intersection(values)
+    if len(runtimes) != 1 or set(values) != COMMON_FIELDS | runtimes:
+        raise ValueError(f"expected {', '.join(sorted(COMMON_FIELDS))} and exactly one of php, python")
+    runtime = runtimes.pop()
     if not re.fullmatch(r"[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*", values["repository"]):
         raise ValueError("repository must be a Docker Hub namespace/image name")
-    if not re.fullmatch(r"[0-9]+\.[0-9]+", values["php"]):
-        raise ValueError("php must be a major.minor version")
+    if not re.fullmatch(r"[0-9]+\.[0-9]+", values[runtime]):
+        raise ValueError(f"{runtime} must be a major.minor version")
     if not re.fullmatch(r"[0-9]+", values["node"]):
         raise ValueError("node must be a major version")
     debian_names = {"12": "bookworm", "13": "trixie"}
@@ -43,7 +46,9 @@ def load_manifest(source):
     if values["stable_default"] not in {"true", "false"}:
         raise ValueError("stable_default must be true or false")
 
-    values["tag"] = f'php{values["php"]}-node{values["node"]}-{debian_names[values["debian"]]}'
+    values["runtime"] = runtime
+    values["version_arg"] = f"{runtime.upper()}_VERSION={values[runtime]}"
+    values["tag"] = f'{runtime}{values[runtime]}-node{values["node"]}-{debian_names[values["debian"]]}'
     return values
 
 
@@ -51,9 +56,12 @@ def release_required(ref, path):
     check = subprocess.run(["git", "cat-file", "-e", f"{ref}^{{commit}}"], capture_output=True)
     if check.returncode:
         raise ValueError(f"previous ref is not a local commit: {ref}")
-    result = subprocess.run(
-        ["git", "diff", "--quiet", ref, "HEAD", "--", path, str(Path(path).parent / "Dockerfile")]
-    )
+    directory = Path(path).parent
+    # Only files consumed by the build should move the published tags.
+    result = subprocess.run([
+        "git", "diff", "--quiet", ref, "HEAD", "--", path,
+        directory / "Dockerfile", directory.parent / "common",
+    ])
     if result.returncode not in (0, 1):
         raise ValueError("could not compare image source with the previous commit")
     return result.returncode == 1

@@ -1,0 +1,7 @@
+# This deliberately uses a flat YAML mapping so the release script needs no YAML dependency.
+repository: mortonli/ci-python-node
+base_image: node:24-trixie
+debian: 13
+python: 3.13
+node: 24
+stable_default: true
