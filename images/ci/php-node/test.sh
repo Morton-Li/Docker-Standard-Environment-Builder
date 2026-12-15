@@ -1,29 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-: "${EXPECTED_PHP_VERSION:?Set EXPECTED_PHP_VERSION}"
-: "${EXPECTED_NODE_MAJOR:?Set EXPECTED_NODE_MAJOR}"
-: "${EXPECTED_DEBIAN_MAJOR:?Set EXPECTED_DEBIAN_MAJOR}"
-
-test "$(. /etc/os-release; printf '%s' "$VERSION_ID")" = "$EXPECTED_DEBIAN_MAJOR"
-node -e 'if (process.versions.node.split(".")[0] !== process.env.EXPECTED_NODE_MAJOR) process.exit(1)'
-php -r 'if (PHP_MAJOR_VERSION . "." . PHP_MINOR_VERSION !== getenv("EXPECTED_PHP_VERSION")) exit(1);'
-
-for command in npm composer git unzip zip curl jq envsubst rsync; do
-    if ! command -v "$command" >/dev/null; then
-        printf 'Missing command: %s\n' "$command" >&2
-        exit 1
-    fi
-done
-
-test "$(printf '{"ready":true}' | jq -r '.ready')" = true
-test "$(printf '%s' '${CI_SMOKE_VALUE}' | CI_SMOKE_VALUE=ready envsubst)" = ready
-
-php -r '
+php <<'PHP'
+<?php
 function fail(string $message): never {
-    fwrite(STDERR, $message . "\n");
+    file_put_contents("php://stderr", $message . "\n");
     exit(1);
 }
+if (PHP_MAJOR_VERSION . "." . PHP_MINOR_VERSION !== getenv("EXPECTED_RUNTIME_VERSION")) fail("Unexpected PHP version");
 $required = [
     "bcmath", "curl", "dom", "exif", "fileinfo", "gd", "gmp", "iconv",
     "intl", "json", "libxml", "mbstring", "mysqli", "openssl", "pcntl",
@@ -63,8 +47,7 @@ if (gmp_strval(gmp_add("18446744073709551616", "1")) !== "18446744073709551617")
 $keypair = sodium_crypto_sign_keypair();
 $signature = sodium_crypto_sign_detached("ci-smoke", sodium_crypto_sign_secretkey($keypair));
 if (!sodium_crypto_sign_verify_detached($signature, "ci-smoke", sodium_crypto_sign_publickey($keypair))) fail("Sodium Ed25519 signature verification failed");
-'
+PHP
 
 composer --version
-npm --version
 printf 'Smoke test passed for %s on %s\n' "$(php -r 'echo PHP_VERSION;')" "$(uname -m)"

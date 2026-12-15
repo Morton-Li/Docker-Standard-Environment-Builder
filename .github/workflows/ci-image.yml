@@ -1,0 +1,130 @@
+name: Build and publish a CI image
+
+on:
+  workflow_call:
+    inputs:
+      image:
+        required: true
+        type: string
+    secrets:
+      DOCKER_USERNAME:
+        required: false
+      DOCKER_ACCESS_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ inputs.image }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  metadata:
+    runs-on: ubuntu-24.04
+    outputs:
+      repository: ${{ steps.image.outputs.repository }}
+      tag: ${{ steps.image.outputs.tag }}
+      base_image: ${{ steps.image.outputs.base_image }}
+      version_arg: ${{ steps.image.outputs.version_arg }}
+      stable_default: ${{ steps.image.outputs.stable_default }}
+      release: ${{ steps.image.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Test manifest and release rules
+        run: python3 -B -m unittest discover -s scripts
+      - name: Validate image metadata and decide whether to publish
+        id: image
+        env:
+          IMAGE: ${{ inputs.image }}
+          PREVIOUS_REF: ${{ github.event.before }}
+        run: |
+          args=()
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            args+=(--force-release)
+          elif [ "$GITHUB_REF" = refs/heads/main ]; then
+            args+=(--previous-ref "$PREVIOUS_REF")
+          fi
+          python3 scripts/image_metadata.py "images/ci/$IMAGE/image.yaml" \
+            "${args[@]}" --github-output "$GITHUB_OUTPUT"
+
+  test:
+    needs: metadata
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux/amd64, linux/arm64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - name: Build and test without publishing
+        env:
+          IMAGE: ${{ inputs.image }}
+          PLATFORM: ${{ matrix.platform }}
+        run: python3 -B scripts/check_image.py "$IMAGE" "$PLATFORM"
+
+  publish:
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && needs.metadata.outputs.release == 'true'
+    needs: [metadata, test]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check Docker Hub repository
+        env:
+          REPOSITORY: ${{ needs.metadata.outputs.repository }}
+        run: |
+          set -euo pipefail
+          url="https://hub.docker.com/v2/repositories/$REPOSITORY"
+          repository_status=$(curl --silent --show-error --location --output /dev/null --write-out '%{http_code}' "$url/")
+          if [ "$repository_status" != 200 ]; then
+            echo "Docker Hub repository $REPOSITORY is unavailable (HTTP $repository_status)" >&2
+            exit 1
+          fi
+      - name: Define publication tags
+        id: tags
+        env:
+          REPOSITORY: ${{ needs.metadata.outputs.repository }}
+          VERSION_TAG: ${{ needs.metadata.outputs.tag }}
+          STABLE_DEFAULT: ${{ needs.metadata.outputs.stable_default }}
+        run: |
+          tags="$REPOSITORY:$VERSION_TAG"
+          if [ "$STABLE_DEFAULT" = true ]; then
+            tags="$tags,$REPOSITORY:latest"
+          fi
+          echo "tags=$tags" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_ACCESS_TOKEN }}
+      - name: Publish both platforms in one manifest
+        id: published
+        uses: docker/build-push-action@v7
+        with:
+          context: images/ci
+          file: images/ci/${{ inputs.image }}/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          pull: true
+          push: true
+          tags: ${{ steps.tags.outputs.tags }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ needs.metadata.outputs.tag }}
+          build-args: |
+            NODE_BASE_IMAGE=${{ needs.metadata.outputs.base_image }}
+            ${{ needs.metadata.outputs.version_arg }}
+      - name: Record exact published image
+        env:
+          REPOSITORY: ${{ needs.metadata.outputs.repository }}
+          TAG: ${{ needs.metadata.outputs.tag }}
+          DIGEST: ${{ steps.published.outputs.digest }}
+        run: |
+          printf "Published \`%s:%s\`\n\nExact image \`%s@%s\`\n" \
+            "$REPOSITORY" "$TAG" "$REPOSITORY" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
