@@ -1,4 +1,4 @@
-ARG NODE_BASE_IMAGE=node:24-bookworm
+ARG NODE_BASE_IMAGE=node:24-trixie
 FROM ${NODE_BASE_IMAGE}
 
 ARG PHP_VERSION=8.5
@@ -7,18 +7,17 @@ ENV CI=true
 RUN --mount=type=bind,source=common,target=/ci-common \
     set -eux; \
     bash /ci-common/install.sh; \
-    sury_mirror=https://mirrors.ustc.edu.cn/sury; \
-    if ! curl --fail --silent --show-error --location --retry 3 --output /tmp/debsuryorg-archive-keyring.deb "$sury_mirror/debsuryorg-archive-keyring.deb"; then \
-      sury_mirror=https://mirror.nju.edu.cn/sury; \
-      curl --fail --silent --show-error --location --retry 3 --output /tmp/debsuryorg-archive-keyring.deb "$sury_mirror/debsuryorg-archive-keyring.deb"; \
-    fi; \
+    . /etc/os-release; \
+    curl --fail --silent --show-error --location --retry 3 \
+        https://packages.sury.org/debsuryorg-archive-keyring.deb \
+        --output /tmp/debsuryorg-archive-keyring.deb; \
     dpkg -i /tmp/debsuryorg-archive-keyring.deb; \
-    printf 'deb [signed-by=/usr/share/keyrings/debsuryorg-archive-keyring.gpg] %s/php/ bookworm main\n' "$sury_mirror" > /etc/apt/sources.list.d/php.list; \
-    if ! apt-get update; then \
-      printf 'deb [signed-by=/usr/share/keyrings/debsuryorg-archive-keyring.gpg] https://mirror.nju.edu.cn/sury/php/ bookworm main\n' > /etc/apt/sources.list.d/php.list; \
-      apt-get update; \
-    fi; \
-    apt-get install -y --no-install-recommends \
+    printf '%s\n' 'Types: deb' 'URIs: https://packages.sury.org/php/' \
+        "Suites: ${VERSION_CODENAME:?}" 'Components: main' \
+        'Signed-By: /usr/share/keyrings/debsuryorg-archive-keyring.gpg' \
+        > /etc/apt/sources.list.d/php.sources; \
+    apt-get -o APT::Update::Error-Mode=any update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       "php${PHP_VERSION}-cli" \
       "php${PHP_VERSION}-bcmath" \
       "php${PHP_VERSION}-curl" \

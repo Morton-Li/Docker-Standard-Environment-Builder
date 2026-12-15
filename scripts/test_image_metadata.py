@@ -13,12 +13,14 @@ CI = Path(__file__).resolve().parents[1] / "images" / "ci"
 class ImageMetadataTests(unittest.TestCase):
     def test_tags_and_build_arguments(self):
         for name, tag, argument in (
-            ("php-node", "php8.5-node24-bookworm", "PHP_VERSION=8.5"),
+            ("php-node", "php8.5-node24-trixie", "PHP_VERSION=8.5"),
             ("python-node", "python3.13-node24-trixie", "PYTHON_VERSION=3.13"),
         ):
             with self.subTest(image=name):
                 meta = load_manifest((CI / name / "image.yaml").read_text())
                 self.assertEqual(meta["repository"], f"mortonli/ci-{name}")
+                self.assertEqual(meta["debian"], "13")
+                self.assertEqual(meta["base_image"], "node:24-trixie")
                 self.assertEqual(meta["tag"], tag)
                 self.assertEqual(meta["version_arg"], argument)
 
@@ -36,7 +38,8 @@ class ImageMetadataTests(unittest.TestCase):
         for invalid in (
             source + "\nphp: 8.5", source + "\nnode: 24", source + "\nextra: true",
             source.replace("python: 3.13", ""), source.replace("python: 3.13", "python: 3"),
-            source.replace("24-trixie", "24-bookworm"), source.replace("true", "yes"),
+            source.replace("24-trixie", "24-slim"), source.replace("true", "yes"),
+            source.replace("debian: 13", "debian: 14"),
         ):
             with self.subTest(source=invalid), self.assertRaises(ValueError):
                 load_manifest(invalid)
